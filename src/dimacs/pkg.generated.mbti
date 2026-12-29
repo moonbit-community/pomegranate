@@ -1,10 +1,11 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "moonbit-community/pomegranate/dimacs"
 
 import {
   "moonbit-community/pomegranate/formula",
   "moonbitlang/core/buffer",
   "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
 }
 
 // Values
@@ -22,10 +23,10 @@ pub suberror DIMACSParseError {
   PreviousError
 }
 pub fn DIMACSParseError::output(Self, &Logger) -> Unit
-pub fn DIMACSParseError::to_json(Self) -> Json
+pub fn DIMACSParseError::to_json(Self) -> @json.Json
 pub fn DIMACSParseError::to_string(Self) -> String
 pub impl Show for DIMACSParseError
-pub impl ToJson for DIMACSParseError
+pub impl @json.ToJson for DIMACSParseError
 
 // Types and methods
 pub struct DimacsHeader {

@@ -71,6 +71,7 @@
 ///   clause database after CNF loading; reductions never remove these.
 /// - `final_clauses`: number of clauses remaining in the database at the end
 ///   of the run (original + retained learned).
+#derive(Show, ToJson)
 pub struct SolverMetrics {
   decisions : Int32
   decision_level_sum : Int32
@@ -124,13 +125,14 @@ pub struct SolverMetrics {
   vsids_rescales : Int32
   origin_clauses : Int32
   final_clauses : Int32
-} derive(Show, ToJson)
+}
 
 ///|
+#derive(Show, ToJson)
 pub struct SolveResult {
   metrics : SolverMetrics
   model : Model?
-} derive(Show, ToJson)
+}
 
 ///|
 /// Internal clause representation with LBD metadata.
