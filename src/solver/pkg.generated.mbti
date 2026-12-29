@@ -1,8 +1,9 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "moonbit-community/pomegranate/solver"
 
 import {
   "moonbit-community/pomegranate/formula",
+  "moonbitlang/core/json",
 }
 
 // Values
@@ -11,14 +12,16 @@ pub fn solve(@formula.CnfFormula) -> SolveResult
 // Errors
 
 // Types and methods
+#derive(Show, @json.ToJson)
 pub struct SolveResult {
   metrics : SolverMetrics
   model : @formula.Model?
-} derive(Show, ToJson)
+}
 pub fn SolveResult::output(Self, &Logger) -> Unit
-pub fn SolveResult::to_json(Self) -> Json
+pub fn SolveResult::to_json(Self) -> @json.Json
 pub fn SolveResult::to_string(Self) -> String
 
+#derive(Show, @json.ToJson)
 pub struct SolverMetrics {
   decisions : Int32
   decision_level_sum : Int32
@@ -72,9 +75,9 @@ pub struct SolverMetrics {
   vsids_rescales : Int32
   origin_clauses : Int32
   final_clauses : Int32
-} derive(Show, ToJson)
+}
 pub fn SolverMetrics::output(Self, &Logger) -> Unit
-pub fn SolverMetrics::to_json(Self) -> Json
+pub fn SolverMetrics::to_json(Self) -> @json.Json
 pub fn SolverMetrics::to_string(Self) -> String
 
 // Type aliases

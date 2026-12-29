@@ -1,0 +1,146 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/stdio",
+  "moonbitlang/core/env",
+}
+----
+
+///|
+/// Remove trailing "%\n0\n" (or "%\r\n0\r\n") and any following whitespace at EOF.
+fn strip_tail(text : String) -> (String, Bool) {
+  let trimmed = text.trim_end()
+  let trailing = text[trimmed.length():]
+  guard trailing.has_prefix("\n") || trailing.has_prefix("\r\n") else {
+    return (text, false)
+  }
+  guard trimmed.strip_suffix("0") is Some(before_zero) else {
+    return (text, false)
+  }
+  let before_tail = match before_zero.strip_suffix("%\r\n") {
+    Some(prefix) => prefix
+    None =>
+      match before_zero.strip_suffix("%\n") {
+        Some(prefix) => prefix
+        None => return (text, false)
+      }
+  }
+  (before_tail.to_owned(), true)
+}
+
+///|
+fn usage() -> String {
+  (
+    #|usage: clean_dimacs.mbtx [-h] [--inplace] [-o OUTPUT] file
+    #|
+    #|Remove trailing "%\n0\n" (DIMACS-style) and following blank lines at EOF.
+    #|
+    #|positional arguments:
+    #|  file                  Path to the text file
+    #|
+    #|options:
+    #|  -h, --help            show this help message and exit
+    #|  --inplace             Modify file in place
+    #|  -o OUTPUT, --output OUTPUT
+    #|                        Write result to output file (default: stdout)
+    #|
+  )
+}
+
+///|
+struct CliArgs {
+  file : String
+  inplace : Bool
+  output : String?
+}
+
+///|
+async fn parse_args(args : Array[String]) -> CliArgs {
+  let mut file : String? = None
+  let mut inplace = false
+  let mut output : String? = None
+  let mut i = 1
+  while i < args.length() {
+    let arg = args[i]
+    if arg == "-h" || arg == "--help" {
+      @stdio.stdout.text.write(usage())
+      @env.exit(0)
+    } else if arg == "--inplace" {
+      inplace = true
+    } else if arg == "-o" || arg == "--output" {
+      if i + 1 >= args.length() {
+        @stdio.stderr.text.write(
+          "clean_dimacs.mbtx: error: argument \{arg}: expected one argument\n",
+        )
+        @env.exit(2)
+      }
+      i += 1
+      output = Some(args[i])
+    } else if arg.strip_prefix("--output=") is Some(value) {
+      output = Some(value.to_owned())
+    } else if arg.has_prefix("-") && arg != "-" {
+      @stdio.stderr.text.write(
+        "clean_dimacs.mbtx: error: unrecognized arguments: \{arg}\n",
+      )
+      @env.exit(2)
+    } else if file is None {
+      file = Some(arg)
+    } else {
+      @stdio.stderr.text.write(
+        "clean_dimacs.mbtx: error: unrecognized arguments: \{arg}\n",
+      )
+      @env.exit(2)
+    }
+    i += 1
+  }
+  match file {
+    Some(path) => { file: path, inplace, output, }
+    None => {
+      @stdio.stderr.text.write(
+        "clean_dimacs.mbtx: error: the following arguments are required: file\n",
+      )
+      @env.exit(2)
+    }
+  }
+}
+
+///|
+fn main {
+  let cli = parse_args(@env.args())
+  let raw = @fs.read_text(cli.file) catch {
+    err => {
+      @stdio.stderr.text.write(
+        "clean_dimacs.mbtx: failed to read \{cli.file}: \{err}\n",
+      )
+      @env.exit(1)
+    }
+  }
+  let (cleaned, changed) = strip_tail(raw)
+  if cli.inplace {
+    if changed {
+      @fs.write_text(cli.file, cleaned, create_mode=CreateOrTruncate) catch {
+        err => {
+          @stdio.stderr.text.write(
+            "clean_dimacs.mbtx: failed to write \{cli.file}: \{err}\n",
+          )
+          @env.exit(1)
+        }
+      }
+    }
+    return
+  }
+  match cli.output {
+    Some(out_path) => {
+      @fs.write_text(out_path, cleaned, create_mode=CreateOrTruncate) catch {
+        err => {
+          @stdio.stderr.text.write(
+            "clean_dimacs.mbtx: failed to write \{out_path}: \{err}\n",
+          )
+          @env.exit(1)
+        }
+      }
+      return
+    }
+    None => @stdio.stdout.text.write(cleaned)
+  }
+}
