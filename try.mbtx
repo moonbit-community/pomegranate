@@ -1,0 +1,196 @@
+----
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/async/stdio",
+  "moonbitlang/core/env",
+  "moonbitlang/core/string",
+}
+----
+
+///|
+let default_test_file = "src/check/uf20v90c_test.mbt"
+
+///|
+let default_output_file = "labels.txt"
+
+///|
+let default_timeout_seconds = 30
+
+///|
+struct CliArgs {
+  test_file : String
+  output_file : String
+  timeout_seconds : Int32
+}
+
+///|
+fn usage() -> String {
+  (
+    #|usage: try.mbtx [-h] [--test-file PATH] [--output PATH] [--timeout SECONDS]
+    #|
+    #|Run each test label in a MoonBit test file individually and record labels that
+    #|time out or run out of memory.
+    #|
+    #|options:
+    #|  -h, --help         show this help message and exit
+    #|  --test-file PATH   test file to inspect (default: src/check/uf20v90c_test.mbt)
+    #|  --output PATH      file to write bad labels to (default: labels.txt)
+    #|  --timeout SECONDS  per-test timeout in seconds (default: 30)
+    #|
+  )
+}
+
+///|
+async fn parse_args(args : Array[String]) -> CliArgs {
+  let mut test_file = default_test_file
+  let mut output_file = default_output_file
+  let mut timeout_seconds = default_timeout_seconds
+  let mut i = 1
+  while i < args.length() {
+    let arg = args[i]
+    if arg == "-h" || arg == "--help" {
+      @stdio.stdout.text.write(usage())
+      @env.exit(0)
+    } else if arg == "--test-file" {
+      if i + 1 >= args.length() {
+        @stdio.stderr.text.write(
+          "try.mbtx: error: argument --test-file: expected one argument\n",
+        )
+        @env.exit(2)
+      }
+      i += 1
+      test_file = args[i]
+    } else if arg.strip_prefix("--test-file=") is Some(value) {
+      test_file = value.to_owned()
+    } else if arg == "--output" || arg == "-o" {
+      if i + 1 >= args.length() {
+        @stdio.stderr.text.write(
+          "try.mbtx: error: argument \{arg}: expected one argument\n",
+        )
+        @env.exit(2)
+      }
+      i += 1
+      output_file = args[i]
+    } else if arg.strip_prefix("--output=") is Some(value) {
+      output_file = value.to_owned()
+    } else if arg == "--timeout" {
+      if i + 1 >= args.length() {
+        @stdio.stderr.text.write(
+          "try.mbtx: error: argument --timeout: expected one argument\n",
+        )
+        @env.exit(2)
+      }
+      i += 1
+      timeout_seconds = @string.parse_int(args[i]) catch {
+        _ => {
+          @stdio.stderr.text.write(
+            "try.mbtx: error: invalid timeout: \{args[i]}\n",
+          )
+          @env.exit(2)
+        }
+      }
+    } else if arg.strip_prefix("--timeout=") is Some(value) {
+      timeout_seconds = @string.parse_int(value) catch {
+        _ => {
+          @stdio.stderr.text.write(
+            "try.mbtx: error: invalid timeout: \{value}\n",
+          )
+          @env.exit(2)
+        }
+      }
+    } else {
+      @stdio.stderr.text.write(
+        "try.mbtx: error: unrecognized arguments: \{arg}\n",
+      )
+      @env.exit(2)
+    }
+    i += 1
+  }
+  if timeout_seconds <= 0 {
+    @stdio.stderr.text.write("try.mbtx: error: timeout must be positive\n")
+    @env.exit(2)
+  }
+  { test_file, output_file, timeout_seconds, }
+}
+
+///|
+fn collect_labels(text : String) -> Array[String] {
+  let labels : Array[String] = []
+  for line in text.split("\n") {
+    let line = match line.strip_suffix("\r") {
+      Some(s) => s
+      None => line
+    }
+    let stripped = line.trim_start()
+    if stripped.has_prefix("//") {
+      continue
+    }
+    guard stripped.strip_prefix("test") is Some(after_test) else { continue }
+    let after_ws = after_test.trim_start()
+    if after_ws.length() == after_test.length() {
+      continue
+    }
+    guard after_ws.strip_prefix("\"") is Some(after_quote) else { continue }
+    match after_quote.find("\"") {
+      Some(end_idx) if end_idx > 0 =>
+        labels.push(after_quote[:end_idx].to_owned())
+      _ => ()
+    }
+  }
+  labels
+}
+
+///|
+fn is_oom(returncode : Int32, stderr : String) -> Bool {
+  if returncode == 137 || returncode == -9 {
+    return true
+  }
+  let stderr_lower = stderr.to_lower()
+  stderr_lower.contains("out of memory") || stderr_lower.contains("oom")
+}
+
+///|
+fn main {
+  let cli = parse_args(@env.args())
+  if !@fs.exists(cli.test_file) {
+    @stdio.stderr.text.write("missing test file: \{cli.test_file}\n")
+    @env.exit(1)
+  }
+  let content = @fs.read_text(cli.test_file)
+  let labels = collect_labels(content)
+  let bad : Array[String] = []
+  let timeout_ms = cli.timeout_seconds * 1000
+  for index, label in labels {
+    println("[\{index + 1}/\{labels.length()}] running \{label}")
+    let result_opt = @async.with_timeout_opt(timeout_ms, () => {
+      @process.run(
+        "moon",
+        ["test", cli.test_file, "--filter", label],
+        stdout=Discard,
+        stderr=Collect,
+        cancel_handler=@process.hard_cancel(),
+        accepted_exit_code=_ => true,
+      )
+    })
+    match result_opt {
+      None => {
+        bad.push(label)
+        println("timeout: \{label}")
+      }
+      Some(result) => {
+        let stderr = result.stderr_text() catch { _ => "" }
+        if is_oom(result.exit_code, stderr) {
+          bad.push(label)
+          println("oom: \{label}")
+        }
+      }
+    }
+  }
+  let output_text = if bad.is_empty() { "" } else { bad.join("\n") + "\n" }
+  @fs.write_text(cli.output_file, output_text, create_mode=CreateOrTruncate)
+  println(
+    "done: \{labels.length()} tests checked, \{bad.length()} labels recorded",
+  )
+}
